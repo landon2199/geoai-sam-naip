@@ -18,6 +18,7 @@ import numpy as np
 
 UTM_CRS = "EPSG:32614"  # UTM zone 14N covers Bryan-College Station
 RES = 0.6  # metres, NAIP native resolution in Texas since 2020
+NAIP_YEAR = 2022  # the year behind the published results; newer years exist
 STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
@@ -86,8 +87,8 @@ def _catalog():
     return pystac_client.Client.open(STAC_URL, modifier=planetary_computer.sign_inplace)
 
 
-def fetch_naip(grid: Grid, out_path: Path) -> dict:
-    """Mosaic the most recent NAIP year onto `grid`; writes a 4-band uint8 GeoTIFF."""
+def fetch_naip(grid: Grid, out_path: Path, year: int = NAIP_YEAR) -> dict:
+    """Mosaic one NAIP year onto `grid`; writes a 4-band uint8 GeoTIFF."""
     import rasterio
     from rasterio.warp import Resampling, reproject
 
@@ -97,10 +98,9 @@ def fetch_naip(grid: Grid, out_path: Path) -> dict:
         return json.loads(meta_path.read_text())
 
     items = list(_catalog().search(collections=["naip"], bbox=grid.lonlat_bbox()).items())
+    items = sorted([i for i in items if i.datetime.year == year], key=lambda i: i.datetime)
     if not items:
-        raise RuntimeError("No NAIP items found for this area")
-    latest = max(i.datetime.year for i in items)
-    items = sorted([i for i in items if i.datetime.year == latest], key=lambda i: i.datetime)
+        raise RuntimeError(f"No {year} NAIP items found for this area")
 
     dst = np.zeros((4, grid.height, grid.width), dtype=np.uint8)
     for item in items:
@@ -126,7 +126,7 @@ def fetch_naip(grid: Grid, out_path: Path) -> dict:
         dst_ds.write(dst)
         dst_ds.descriptions = ("red", "green", "blue", "nir")
     meta = {
-        "year": latest,
+        "year": year,
         "dates": sorted({i.datetime.date().isoformat() for i in items}),
         "items": [i.id for i in items],
         "gsd_m": items[0].properties.get("gsd"),
@@ -159,7 +159,7 @@ def _clip_to_grid(gdf, grid: Grid):
     return g[inside].reset_index(drop=True)
 
 
-def fetch_ms_buildings(grid: Grid, out_path: Path, release: str = "United States_2022-07-06"):
+def fetch_ms_buildings(grid: Grid, out_path: Path, release: str = "United-States_2022-07-06"):
     """Microsoft Building Footprints (global ML release, US region) from the Planetary Computer.
     The GeoParquet is partitioned by zoom-9 quadkey; only the partitions under the AOI are read."""
     import adlfs
